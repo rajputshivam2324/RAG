@@ -21,6 +21,10 @@ class Retreiver:
             name=collection_name,
             metadata={"hnsw:space": "cosine"},
         )
+        self.cache = self.chroma_client.get_or_create_collection(
+            name=f"{collection_name}_cache",
+            metadata={"hnsw:space": "cosine"},
+        )
 
     def add_chunks(
         self,
@@ -48,9 +52,30 @@ class Retreiver:
         """Return top_k most relevant chunks for the given query."""
         query_embedding = get_embedding(text=query)
 
+        if self.cache.count() > 0:
+            cache_results = self.cache.query(
+                query_embeddings=[query_embedding],
+                n_results=1,
+            )
+            best_distance = cache_results["distances"][0][0]
+            if best_distance < 0.1:
+                print("Cache hit!")
+                import ast
+                return ast.literal_eval(cache_results["documents"][0][0])
+
         results = self.collection.query(
             query_embeddings=[query_embedding],
             n_results=top_k,
         )
 
-        return results["documents"][0]
+        chunks=results["documents"][0]
+
+        if self.cache:
+            self.cache.add(
+                ids=[f"cache_{hash(query)}"],
+                embeddings=[query_embedding],
+                documents=[str(chunks)],
+            )
+        return chunks
+
+    
